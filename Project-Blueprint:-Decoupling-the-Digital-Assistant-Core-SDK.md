@@ -189,8 +189,70 @@ graph TD
     *   **Acceptance Criteria:** Users can search for and delete flows.
     *   **Dependencies:** Task 2.2.2.
 
-#### **User Story 2.3 - 2.7: Build the Editor, Permissions, and Speech UI**
-*(These stories follow the same pattern: create a UI component, connect it to the SDK state via the `useSdkState` hook, and call the appropriate high-level SDK method (`sdk.saveActiveFlow()`, `sdk.grantPermission()`, `sdk.startDictation()`, etc.) from UI event handlers like `onClick` or `onChange`. The UI contains no business logic.)*
+#### **User Story 2.3: Build the Flow Editor Shell**
+*   **Task 2.3.1: Create Editor Component and Load Flow Data.**
+    *   **Objective:** To create the view for editing a single flow and load the correct data.
+    *   **Detailed Instructions:** Create `FlowEditor.tsx`. Use the router to get the `flowId` from the URL. In a `useEffect`, call `sdk.loadFlowForEditing(flowId)`. Use the `useSdkState` hook to subscribe to the `activeFlow` object in the SDK's state.
+    *   **Acceptance Criteria:** Navigating to `/editor/123` loads the data for flow 123 into the SDK's state and displays its name.
+    *   **Dependencies:** US 2.1.
+*   **Task 2.3.2: Implement Saving.**
+    *   **Objective:** To allow a user to persist their changes.
+    *   **Detailed Instructions:** Add a "Save" button to the UI. Its `onClick` handler will call `sdk.saveActiveFlow()`. The button can be disabled based on a `isDirty` flag from the SDK's state.
+    *   **Acceptance Criteria:** Clicking "Save" triggers the API call within the SDK to update the flow.
+    *   **Dependencies:** Task 2.3.1.
+
+#### **User Story 2.4: Integrate Application-Level Features (i18n)**
+*   **Task 2.4.1: Confirm i18n is a UI-Layer Concern.**
+    *   **Objective:** To ensure that UI-specific libraries are not part of the SDK.
+    *   **Detailed Instructions:** Verify that `i18next` and `react-i18next` are dependencies of the main React application, NOT the SDK package.
+    *   **Acceptance Criteria:** The SDK has no knowledge of `i18next`.
+    *   **Dependencies:** US 2.1.
+*   **Task 2.4.2: Implement the Language Selector.**
+    *   **Objective:** To allow users to change the UI language.
+    *   **Detailed Instructions:** Create a `LanguageSelector.tsx` component. Use the `useTranslation` hook from `react-i18next`. The dropdown's `onChange` handler will call the `i18n.changeLanguage()` function directly. This requires no interaction with the Core SDK.
+    *   **Acceptance Criteria:** The UI language changes when a new language is selected.
+    *   **Dependencies:** Task 2.4.1.
+
+#### **User Story 2.5: Implement Detailed Flow Step Editing**
+*   **Task 2.5.1: Implement Step List Rendering and Modification.**
+    *   **Objective:** To display and allow editing of all steps in the active flow.
+    *   **Detailed Instructions:** The `FlowEditor.tsx` will map over `activeFlow.steps` from the state. Each step will be a controlled component. Its input fields' `onChange` handlers will call `sdk.updateStep({ index: stepIndex, field: 'selector', value: newValue })` for every change.
+    *   **Acceptance Criteria:** Editing a step's properties updates the state in the SDK in real-time.
+    *   **Dependencies:** US 2.3.
+*   **Task 2.5.2: Implement Step Reordering, Addition, and Deletion.**
+    *   **Objective:** To give the user full control over the list of steps.
+    *   **Detailed Instructions:** Implement drag-and-drop using a library like `react-beautiful-dnd`; the `onDragEnd` handler calls `sdk.reorderSteps()`. Add "Add Step" and "Delete Step" buttons that call `sdk.addBlankStep()` and `sdk.deleteStep()` respectively.
+    *   **Acceptance Criteria:** The user can fully manipulate the list of steps, with all changes managed by the SDK.
+    *   **Dependencies:** Task 2.5.1.
+
+#### **User Story 2.6: Build the Permissions and Publishing Interface**
+*   **Task 2.6.1: Build the Permissions Modal and Display Data.**
+    *   **Objective:** To create the UI for sharing and to display the current permissions.
+    *   **Detailed Instructions:** Create a `PermissionsModal.tsx` component. When it opens, it reads the `activeFlow.permissions` list from the SDK's state (via the `useSdkState` hook) and renders it.
+    *   **Acceptance Criteria:** The modal displays the correct list of users with whom the flow is shared.
+    *   **Dependencies:** US 2.3.
+*   **Task 2.6.2: Implement Permission Management.**
+    *   **Objective:** To allow users to be added and removed from the permissions list.
+    *   **Detailed Instructions:** Add a user search input that calls `sdk.searchUsersForSharing(query)`. Add "Add" and "Remove" buttons that call `sdk.grantPermission()` and `sdk.revokePermission()`. The UI will update automatically as it is subscribed to the state.
+    *   **Acceptance Criteria:** A user can successfully grant and revoke access to a flow.
+    *   **Dependencies:** Task 2.6.1.
+*   **Task 2.6.3: Implement Publishing Status Toggle.**
+    *   **Objective:** To allow the user to change the public visibility of the flow.
+    *   **Detailed Instructions:** Add a toggle switch to the editor UI. Its state will be bound to `activeFlow.isPublished` from the SDK state. Its `onChange` handler will call `sdk.updateFlowMetadata({ isPublished: newStatus })`.
+    *   **Acceptance Criteria:** The user can publish and unpublish a flow.
+    *   **Dependencies:** US 2.3.
+
+#### **User Story 2.7: Integrate Speech-to-Text (Dictation) into UI Fields**
+*   **Task 2.7.1: Implement the Dictation Control and State.**
+    *   **Objective:** To create the microphone button and have it reflect the SDK's dictation state.
+    *   **Detailed Instructions:** Create a `MicrophoneButton.tsx` component. It will use the `useSdkState` hook to get the `isDictating` boolean. The button's `onClick` handler will toggle between calling `sdk.startDictation({ targetFieldId: 'unique-id-for-input' })` and `sdk.stopDictation()`.
+    *   **Acceptance Criteria:** The microphone button correctly reflects the dictation state and can start/stop the process in the SDK.
+    *   **Dependencies:** US 2.3.
+*   **Task 2.7.2: Handle Dictation Results.**
+    *   **Objective:** To take the final transcript from the SDK and place it in the correct UI input field.
+    *   **Detailed Instructions:** The parent component (e.g., `FlowEditor`) will use a `useEffect` hook to watch for changes to `state.speech.finalTranscript`. When it changes, the effect will use the `state.speech.targetFieldId` to identify which step's input needs to be updated, and then call `sdk.updateStep()` with the new value.
+    *   **Acceptance Criteria:** After dictation stops, the transcript appears in the correct input field.
+    *   **Dependencies:** Task 2.7.1.
 
 #### **User Story 2.8: Create Comprehensive SDK Documentation**
 *   **Task 2.8.1: Annotate All Public Methods with TSDoc.**
