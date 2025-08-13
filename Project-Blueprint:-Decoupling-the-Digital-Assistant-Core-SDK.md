@@ -1,150 +1,237 @@
-### **Project Blueprint: Decoupling the Digital Assistant Core SDK**
+### **Comprehensive Project Plan: Decoupling the Digital Assistant Core SDK**
 
 **Overall Goal:** Refactor the codebase to separate the core recording/replaying functionality into a framework-agnostic SDK. The existing React application will be refactored to become a consumer of this SDK, which will allow for custom UI development by integrators.
 
----
+### **Final Architecture Diagram**
 
-### **Proposed Architecture**
-
-This diagram shows the new, decoupled architecture. The core logic is encapsulated within a self-contained, framework-agnostic SDK, which is unlocked via a token provided by the UI application. The UI application is solely responsible for the user-facing login flow.
+This diagram visually represents the final architecture, showing the internal modules of the SDK and how they interact with the UI and backend services.
 
 ```mermaid
 graph TD
     subgraph Browser
-        WebPageDOM["Web Page (Target)"]
+        WebPageDOM["Web Page (Target)<br/>(for Record/Replay)"]
         
-        subgraph "Consuming Application (e.g., Chrome Extension)"
-            ReactUI["React UI (App)<br/>- UI Components<br/>- Login Button"]
-            KeycloakJS["keycloak-js Library<br/>(Handles Redirects & Token Management)"]
+        subgraph "Consuming UI Application"
+            ReactUI["**React UI Application**"]
+            subgraph "UI Components & Views"
+                Dashboard["Dashboard (Flow List, Search)"]
+                Editor["Flow Editor UI"]
+                PermissionsUI["Permissions/Sharing Modal"]
+                Navbar["Navbar (Language Selector)"]
+            end
+            KeycloakJS["keycloak-js Library"]
+            i18n["i18next Instance"]
+            
+            ReactUI --> Dashboard & Editor & PermissionsUI & Navbar
         end
     end
 
     subgraph "Framework-Agnostic Library"
-        CoreSDK["**Core SDK (@digital-assistant/core)**<br/>Contains the Public API, Recorder, Replayer,<br/>AuthService, and an Internal Redux Store."]
+        CoreSDK["**Digital Assistant Core SDK**<br/><br/>**Public API (Facade)**<br/>(initialize, subscribe, getFlows, saveFlow, etc.)<br/><br/>**Internal Modules:**<br/>- API Service Layer (HTTP)<br/>- DOM Engine (Record/Replay)<br/>- Speech Engine (STT/Profanity)<br/><br/>**Internal Redux Store**<br/>(Single Source of Truth)"]
     end
     
-    subgraph "External Services"
-        KeycloakServer["Keycloak Server"]
+    subgraph "Backend Services"
+        APIServer["Digital Assistant API<br/>(Flows, Permissions, etc.)"]
+        KeycloakServer["Keycloak Auth Server"]
     end
 
-    %% --- Interactions ---
-    User --> ReactUI
+    %% --- UI to SDK Interactions ---
+    ReactUI -- "Calls methods<br/>e.g., sdk.getFlows()" --> CoreSDK
+    CoreSDK -- "Publishes state updates via<br/>subscribe(callback)" --> ReactUI
+    KeycloakJS -- "Provides JWT to" --> ReactUI
 
-    %% 1. Authentication Flow (Handled by UI Application)
-    ReactUI -- "triggers login()" --> KeycloakJS
-    KeycloakJS -- "Redirects User" --> KeycloakServer
-    KeycloakServer -- "User logs in, redirects back with code" --> KeycloakJS
-    KeycloakJS -- "Exchanges code for token" --> KeycloakServer
-    KeycloakServer -- "Returns JWT Token" --> KeycloakJS
-    KeycloakJS -- "makes token available to" --> ReactUI
-    
-    %% 2. SDK Authorization Flow
-    ReactUI -- "Calls initialize({ token })<br/><i>This verifies the token & enables the SDK</i>" --> CoreSDK
-    
-    %% 3. Core SDK Operation
-    CoreSDK -- "Adds Listeners & Simulates Clicks" <--> WebPageDOM
-
-    %% --- Styling ---
-    style CoreSDK fill:#d4edda,stroke:#155724,stroke-width:2px,color:#155724
-    style KeycloakJS fill:#cfe2ff,stroke:#0d6efd
+    %% --- SDK to Backend Interactions ---
+    CoreSDK -- "Makes authenticated API calls" --> APIServer
+    CoreSDK -- "Validates JWT provided during initialize()" --> KeycloakServer
+    CoreSDK -- "Interacts with DOM for record/replay" <--> WebPageDOM
 ```
 
 ---
 
-### **Epic 1: Core Functionality SDK Extraction**
+### **Epic 1: Core SDK Creation & Abstraction**
 
-**Goal:** To extract all business logic for recording, replaying, state management, and authentication from the current React/Chrome Extension codebase into a self-contained, framework-agnostic SDK that has no dependency on browser extension APIs.
+**Goal:** To create a self-contained, framework-agnostic SDK that encapsulates ALL business logic, including flow management (CRUD, search), permissions, recording, speech processing, and authentication validation.
 
 #### **User Story 1.1: SDK Scaffolding and Build Process**
 *   **Task 1.1.1: Initialize a new project/workspace for the core SDK.**
-    *   **Objective:** Create a dedicated, isolated directory and `package.json` for the new core SDK.
-    *   **Detailed Instructions:** Create a `packages/core` directory. Inside it, run `npm init -y` and configure the `package.json` with the correct `name` (`@digital-assistant/core`), `main`, `module`, and `types` entries pointing to a `dist` folder.
+    *   **Objective:** Create an isolated directory and `package.json` for the SDK.
+    *   **Detailed Instructions:** In the repo root, create `packages/core`. `cd` into it and run `npm init -y`. Configure `package.json` with `name: "@digital-assistant/core"`, `main`, `module`, and `types` fields pointing to a `dist/` folder.
+    *   **Acceptance Criteria:** The `packages/core` directory and a valid `package.json` exist.
+    *   **Dependencies:** None.
 *   **Task 1.1.2: Configure a bundler (Webpack) for the SDK.**
-    *   **Objective:** To set up Webpack to compile the SDK's TypeScript code into UMD and ESM module formats for wide compatibility.
-    *   **Detailed Instructions:** Install `webpack`, `webpack-cli`, `ts-loader`, and `typescript` as dev dependencies in the new package. Create a `webpack.config.js` that takes `./src/index.ts` as the entry point and outputs a UMD bundle to `dist/digital-assistant-sdk.umd.js`.
+    *   **Objective:** Set up Webpack to compile TypeScript into a distributable JavaScript bundle.
+    *   **Detailed Instructions:** In `packages/core`, `npm install --save-dev webpack webpack-cli typescript ts-loader`. Create `webpack.config.js` to handle `.ts` files and output a UMD bundle.
+    *   **Acceptance Criteria:** `npm run build` in `packages/core` completes without errors and produces a file in the `dist` folder.
+    *   **Dependencies:** Task 1.1.1.
 *   **Task 1.1.3: Set up TypeScript configuration for the SDK.**
-    *   **Objective:** To create a dedicated `tsconfig.json` for the SDK that enforces strict type checking and generates TypeScript declaration files (`.d.ts`) for consumers.
-    *   **Detailed Instructions:** Create a `tsconfig.json` in `packages/core`. Set `compilerOptions.declaration` to `true` and configure `outDir` to `./dist`. Ensure `strict` mode is enabled.
+    *   **Objective:** Create a strict `tsconfig.json` that generates type declaration files (`.d.ts`).
+    *   **Detailed Instructions:** Create `packages/core/tsconfig.json`. Set `compilerOptions.strict` to `true` and `declaration` to `true`.
+    *   **Acceptance Criteria:** The build process generates both `.js` and `.d.ts` files in the `dist` folder.
+    *   **Dependencies:** Task 1.1.1.
 
-#### **User Story 1.2: Abstract and Migrate Core Logic**
-*   **Task 1.2.1: Migrate event recording logic from `content.ts`.**
-    *   **Objective:** To move the DOM event listening logic from the content script into a reusable `Recorder` class within the SDK.
-    *   **Detailed Instructions:** Create a `Recorder.ts` file in the SDK. Copy the event listener logic (`click`, `keydown`, `change`) and `getCssSelectorForElement` helper from `src/content/content.ts`. The `Recorder` class should accept a callback in its constructor (`onActionCaptured`) to send captured data back to the SDK.
-*   **Task 1.2.2: Migrate event replaying logic from `content.ts`.**
-    *   **Objective:** To move the DOM event simulation logic from the content script into a reusable `Replayer` class within the SDK.
-    *   **Detailed Instructions:** Create a `Replayer.ts` file in the SDK. Copy the logic responsible for finding elements by selector and dispatching events (e.g., `.click()`) from the `replay-recording` message handler in `src/content/content.ts`. Wrap this in a `play(actions)` method.
-*   **Task 1.2.3: Design and Implement the Public SDK API.**
-    *   **Objective:** To create the main `DigitalAssistantSDK` class that orchestrates the `Recorder` and `Replayer` and exposes a clean public interface.
-    *   **Detailed Instructions:** Create the main `index.ts` file for the SDK. Implement a `DigitalAssistantSDK` class that instantiates the `Recorder` and `Replayer`. Expose public methods like `startRecording()`, `stopRecording()`, and `playRecording(actions)`.
+#### **User Story 1.2: Abstract Flow and Permissions Management Service**
+*   **Task 1.2.1: Migrate `FlowService.ts` and `PermissionService.ts`.**
+    *   **Objective:** Move the logic for all flow and permission-related HTTP requests into the SDK.
+    *   **Detailed Instructions:** Copy `src/services/FlowService.ts` and `src/services/PermissionService.ts` to `packages/core/src/services/`.
+    *   **Acceptance Criteria:** The service files exist within the SDK's source directory.
+    *   **Dependencies:** US 1.1.
+*   **Task 1.2.2: Create a Central API Client.**
+    *   **Objective:** Create a single, reusable Axios instance for all internal SDK services to use.
+    *   **Detailed Instructions:** Create `packages/core/src/services/apiClient.ts`. Instantiate Axios. Create an interceptor that reads the JWT from the Redux store (`store.getState().user.token`) and attaches it as an `Authorization: Bearer <token>` header to every request. Refactor the migrated services to use this single client instance.
+    *   **Acceptance Criteria:** All services within the SDK use the central client, which automatically handles auth headers.
+    *   **Dependencies:** Task 1.2.1. Will be fully functional after US 1.3 is complete.
 
-#### **User Story 1.3: Decouple from Chrome Extension APIs**
-*   **Task 1.3.1: Replace `chrome.runtime.sendMessage` with an internal event emitter.**
-    *   **Objective:** To remove the direct dependency on the Chrome runtime messaging system by using an internal callback mechanism.
-    *   **Detailed Instructions:** Ensure the `Recorder` class from Task 1.2.1 uses its `onActionCaptured` callback to communicate, completely removing any `chrome.runtime.sendMessage` calls.
-*   **Task 1.3.2: Consolidate state management from `background.ts`.**
-    *   **Objective:** To move the stateful logic (like tracking `isRecording`) from the background script into the SDK itself.
-    *   **Detailed Instructions:** Replicate the state management logic from `src/background/background.ts` inside the `DigitalAssistantSDK` class. This logic will later be moved to Redux.
+#### **User Story 1.3: Internalize and Centralize All Application State (Redux)**
+*   **Task 1.3.1: Migrate Redux Dependencies and Slices.**
+    *   **Objective:** Move the entire state definition from the React app into the SDK.
+    *   **Detailed Instructions:** In `packages/core`, run `npm install @reduxjs/toolkit redux`. Copy the entire `src/store/slices` directory from the React app to `packages/core/src/store/slices`. Create `packages/core/src/store/index.ts` to configure the store with all the migrated reducers.
+    *   **Acceptance Criteria:** The SDK has its own self-contained Redux store that mirrors the original application's state structure.
+    *   **Dependencies:** US 1.1.
+*   **Task 1.3.2: Refactor Redux Thunks.**
+    *   **Objective:** Make the Redux Thunks call the SDK's internal services instead of the UI's old services.
+    *   **Detailed Instructions:** Go through every Thunk in the migrated slices. Change the `import` statements to point to the services migrated in US 1.2. The logic inside the Thunks will now operate entirely within the SDK's boundaries.
+    *   **Acceptance Criteria:** No Thunk within the SDK has any dependency on files outside the `packages/core` directory.
+    *   **Dependencies:** US 1.2, Task 1.3.1.
+*   **Task 1.3.3: Implement the `subscribe` Method.**
+    *   **Objective:** Expose a safe way for external UIs to listen to state changes.
+    *   **Detailed Instructions:** In the main `DigitalAssistantSDK` class, add a public `subscribe(callback)` method. This method will simply call `this.store.subscribe(callback)` and return the resulting `unsubscribe` function.
+    *   **Acceptance Criteria:** A consumer can call `sdk.subscribe()` and receive state updates from the SDK's internal store.
+    *   **Dependencies:** Task 1.3.1.
 
-#### **User Story 1.4: Internalize State Management with Redux**
-*   **Task 1.4.1: Move Redux dependencies and slices to the SDK.**
-    *   **Objective:** To make the SDK self-sufficient by giving it its own Redux store and state definitions.
-    *   **Detailed Instructions:** Add `@reduxjs/toolkit` and `redux` as dependencies to the SDK. Copy the slice definitions (`recordingSlice.ts`, `authSlice.ts`) into a new `packages/core/src/store` directory and configure an internal Redux store.
-*   **Task 1.4.2: Refactor SDK methods to use the internal Redux store.**
-    *   **Objective:** To connect the SDK's public API and internal modules to its Redux store, making Redux the single source of truth for state.
-    *   **Detailed Instructions:** Refactor the SDK's public methods (`startRecording`, etc.) to dispatch actions to the internal store instead of managing state via local class properties. The `Recorder`'s callback should also dispatch an `addAction` action.
-*   **Task 1.4.3: Create a public subscription method.**
-    *   **Objective:** To allow external UIs to listen for state changes within the SDK.
-    *   **Detailed Instructions:** Implement a `subscribe(callback)` method on the `DigitalAssistantSDK` class. This method will use the internal Redux store's `subscribe` function and return an `unsubscribe` function for cleanup.
+#### **User Story 1.4: Encapsulate the Record/Replay DOM Engine**
+*   **Task 1.4.1: Migrate DOM Interaction Logic.**
+    *   **Objective:** Move the low-level DOM manipulation code from the content script into dedicated classes.
+    *   **Detailed Instructions:** Create `Recorder.ts` and `Replayer.ts` classes in `packages/core/src/engine`. Copy the respective event listening and simulation logic from `src/content/content.ts` into these classes.
+    *   **Acceptance Criteria:** Classes for `Recorder` and `Replayer` exist with the core DOM logic.
+    *   **Dependencies:** US 1.1.
+*   **Task 1.4.2: Connect Engine to Redux.**
+    *   **Objective:** Make the engine stateless by driving it entirely with Redux actions and state.
+    *   **Detailed Instructions:** The `Recorder`'s constructor should accept the `dispatch` function from the Redux store. When it captures an event, it will `dispatch(recordingSlice.actions.addAction(...))`. The `Replayer` will read the list of actions directly from the state provided by the store.
+    *   **Acceptance Criteria:** The engine classes do not hold their own state (e.g., `isRecording` booleans or action arrays).
+    *   **Dependencies:** US 1.3, Task 1.4.1.
+*   **Task 1.4.3: Expose High-Level Control Methods.**
+    *   **Objective:** Create a simple public API to control the recording engine.
+    *   **Detailed Instructions:** In the main `DigitalAssistantSDK` class, create methods like `startRecording()`, `stopRecording()`. These methods will not contain engine logic; they will simply dispatch actions to the store (e.g., `dispatch(recordingSlice.actions.start())`).
+    *   **Acceptance Criteria:** The engine can be fully controlled via the SDK's public methods.
+    *   **Dependencies:** Task 1.4.2.
 
-#### **User Story 1.5: Implement JWT Authentication Service**
-*   **Task 1.5.1: Migrate authentication logic into the SDK.**
-    *   **Objective:** To move the JWT validation logic into a self-contained service within the SDK.
-    *   **Detailed Instructions:** Add `jwt-decode` as a dependency to the SDK. Create an `AuthService.ts` module that can decode a JWT and verify its expiration (`exp`) claim.
-*   **Task 1.5.2: Implement a guarded `initialize` method.**
-    *   **Objective:** To create a mandatory initialization step for the SDK that validates the user's token.
-    *   **Detailed Instructions:** Create an `async initialize({ token })` method on the `DigitalAssistantSDK` class. This method will use the `AuthService` to validate the token. If invalid, it should throw an error. If valid, it should dispatch an action to set the SDK's state to authenticated.
-*   **Task 1.5.3: Protect all public API methods.**
-    *   **Objective:** To prevent any core functionality from running if the SDK has not been authenticated.
-    *   **Detailed Instructions:** Add a guard clause to the beginning of all public methods (`startRecording`, etc.) that checks the authentication state from the Redux store. If the SDK is not authenticated, the method should exit early and log an error.
+#### **User Story 1.5: Encapsulate the Speech Processing Engine**
+*   **Task 1.5.1: Create a `SpeechService`.**
+    *   **Objective:** Abstract the browser's Speech Recognition API into a reusable service.
+    *   **Detailed Instructions:** Create `packages/core/src/services/SpeechService.ts`. Move the logic from the `useSpeechToText.ts` hook into this class. It will manage the API instance, event handlers (`onresult`, `onerror`), etc.
+    *   **Acceptance Criteria:** A `SpeechService` class exists and encapsulates the Web Speech API.
+    *   **Dependencies:** US 1.1.
+*   **Task 1.5.2: Integrate Profanity Filtering.**
+    *   **Objective:** Ensure all speech results are filtered before being sent to the state.
+    *   **Detailed Instructions:** First, migrate `ProfanityService.ts` as part of US 1.2. Then, the `SpeechService`'s `onresult` handler will take the transcript, pass it to the `ProfanityService` for cleaning, and only then dispatch the final result to the Redux store.
+    *   **Acceptance Criteria:** Raw, unfiltered transcripts are never placed in the Redux state.
+    *   **Dependencies:** US 1.2, Task 1.5.1.
+*   **Task 1.5.3: Expose a Clean API.**
+    *   **Objective:** Create a simple public API to control the speech engine.
+    *   **Detailed Instructions:** In the main `DigitalAssistantSDK` class, create `startDictation()` and `stopDictation()`. These methods will call the corresponding methods on the internal `SpeechService` instance.
+    *   **Acceptance Criteria:** The speech engine can be fully controlled via the SDK's public methods.
+    *   **Dependencies:** Task 1.5.1, US 1.3.
+
+#### **User Story 1.6: Implement Secure Initialization and Authorization**
+*   **Task 1.6.1: Create an `AuthService`.**
+    *   **Objective:** Create a dedicated service for validating JWTs.
+    *   **Detailed Instructions:** In `packages/core`, run `npm install jwt-decode`. Create `packages/core/src/services/AuthService.ts`. This service will have one primary method, `isTokenValid(token)`, which decodes the token and checks its `exp` claim.
+    *   **Acceptance Criteria:** The service can reliably determine if a token is expired.
+    *   **Dependencies:** US 1.1.
+*   **Task 1.6.2: Implement the Guarded `initialize` Method.**
+    *   **Objective:** Create the single entry point for activating the SDK.
+    *   **Detailed Instructions:** Create a public `async initialize({ token })` method on the `DigitalAssistantSDK` class. This method uses the `AuthService` to validate the token. If valid, it stores the token in the Redux state and sets an `isAuthenticated` flag to true. If invalid, it throws an error.
+    *   **Acceptance Criteria:** The SDK is inert until `initialize()` is called successfully.
+    *   **Dependencies:** Task 1.6.1, US 1.3.
+*   **Task 1.6.3: Protect All SDK Methods.**
+    *   **Objective:** Prevent any SDK functionality from running without successful authentication.
+    *   **Detailed Instructions:** Add a guard clause to the beginning of every single public method (except `initialize`). The guard should read from the store: `if (!this.store.getState().user.isAuthenticated) { console.error(...); return; }`.
+    *   **Acceptance Criteria:** Calling `sdk.getFlows()` before a successful `initialize()` call does nothing and logs an error.
+    *   **Dependencies:** Task 1.6.2.
 
 ---
 
-### **Epic 2: UI and Application Integration**
+### **Epic 2: UI Application Refactoring & Implementation**
 
-**Goal:** To refactor the existing React-based Chrome Extension to become a pure UI consumer of the new core SDK, and to properly handle the user-facing authentication flow.
+**Goal:** To refactor the entire React application to be a "dumb" presentation layer that relies exclusively on the Core SDK for all its data, state, and business logic, and to provide excellent documentation for developers.
 
-#### **User Story 2.1: Refactor the React UI to Consume the SDK**
-*   **Task 2.1.1: Remove old logic and install the SDK.**
-    *   **Objective:** To clean the React project of all now-redundant business logic and link the new core SDK for local development.
-    *   **Detailed Instructions:** Delete the `src/content` and `src/background` directories. Remove the migrated services and Redux slices from the React app. Use `npm link` to add `@digital-assistant/core` as a local dependency.
-*   **Task 2.1.2: Instantiate and initialize the SDK in the React App.**
-    *   **Objective:** To create a single, shared instance of the SDK and initialize it when the application loads.
-    *   **Detailed Instructions:** Use a React Context provider (`SdkProvider.tsx`) to instantiate the `DigitalAssistantSDK` once. This provider will be responsible for holding the SDK instance.
-*   **Task 2.1.3: Connect React components to the SDK.**
-    *   **Objective:** To replace Redux `useDispatch` hooks in components with direct calls to the SDK instance.
-    *   **Detailed Instructions:** In UI components, use a context hook (`useSdk`) to get the SDK instance. Change `onClick` handlers and other event listeners to call SDK methods directly (e.g., `sdk.startRecording()`).
-*   **Task 2.1.4: Sync UI state using the SDK's subscription.**
-    *   **Objective:** To make the UI reactive to state changes from within the SDK.
-    *   **Detailed Instructions:** Create a custom hook (`useSdkState`) that uses the `sdk.subscribe()` method. This hook will listen for state changes from the SDK and use `useState` to trigger component re-renders with the new state.
+#### **User Story 2.1: Implement Core Application Shell and Authentication**
+*   **Task 2.1.1: Clean Up Old Logic and Dependencies.**
+    *   **Objective:** To remove all now-redundant code from the React application.
+    *   **Detailed Instructions:** Delete the following directories from the React project's `src`: `services`, `store`, `content`, `background`, and relevant `hooks`. Remove SDK-specific dependencies from `package.json`.
+    *   **Acceptance Criteria:** The React project fails to build because all business logic and state management are gone.
+    *   **Dependencies:** Epic 1 Completed.
+*   **Task 2.1.2: Implement Keycloak Login Flow.**
+    *   **Objective:** To handle user-facing authentication using the official Keycloak library.
+    *   **Detailed Instructions:** Add `keycloak-js` as a dependency to the React app. Create an `AuthProvider` context to initialize Keycloak and expose `isAuthenticated` status and the user's token.
+    *   **Acceptance Criteria:** The application can successfully redirect a user to Keycloak, handle the login, and store the token.
+    *   **Dependencies:** Task 2.1.1.
+*   **Task 2.1.3: Instantiate and Initialize the SDK.**
+    *   **Objective:** To create the single SDK instance and "unlock" it with the token from Keycloak.
+    *   **Detailed Instructions:** Create an `SdkProvider` context. Instantiate the SDK: `const sdk = new DigitalAssistantSDK();`. In a `useEffect` hook, get the token from the `AuthProvider` and call `sdk.initialize({ token })`.
+    *   **Acceptance Criteria:** The SDK is initialized successfully after login.
+    *   **Dependencies:** Task 2.1.2.
 
-#### **User Story 2.2: Documentation and Vanilla JS Example**
-*   **Task 2.2.1: Write comprehensive API documentation.**
-    *   **Objective:** To create clear, developer-facing documentation for the SDK's public API.
-    *   **Detailed Instructions:** Use JSDoc comments to document the `DigitalAssistantSDK` class and all its public methods, parameters, and return values.
-*   **Task 2.2.2: Create a minimal "vanilla" JavaScript example.**
-    *   **Objective:** To prove the SDK is framework-agnostic by using it in a plain HTML/JS file.
-    *   **Detailed Instructions:** Create an `index.html` file that includes the bundled SDK. Use plain JavaScript to instantiate the SDK, call its methods via button clicks, and log state changes to the console.
+#### **User Story 2.2: Build the Flow Dashboard**
+*   **Task 2.2.1: Create the Dashboard Component and Subscribe to State.**
+    *   **Objective:** To create the main view for displaying flows and make it reactive.
+    *   **Detailed Instructions:** Create `Dashboard.tsx`. Implement a `useSdkState()` hook that uses `sdk.subscribe()` and `useState` to return the SDK state. Use this hook to get `flows` and `isLoading`.
+    *   **Acceptance Criteria:** The component renders and is ready to display data.
+    *   **Dependencies:** US 2.1.
+*   **Task 2.2.2: Fetch and Display Flow List.**
+    *   **Objective:** To trigger data fetching and render the list.
+    *   **Detailed Instructions:** In `Dashboard.tsx`, use a `useEffect` hook to call `sdk.getFlows()`. Map over the `flows` array from the state to render each flow item.
+    *   **Acceptance Criteria:** A list of flows is displayed.
+    *   **Dependencies:** Task 2.2.1.
+*   **Task 2.2.3: Implement Search and Deletion.**
+    *   **Objective:** To allow users to filter the list and delete flows.
+    *   **Detailed Instructions:** An input field's `onChange` handler will call `sdk.setFlowFilter(searchText)`. A "Delete" button's `onClick` handler will call `sdk.deleteFlow(flowId)`.
+    *   **Acceptance Criteria:** Users can search for and delete flows.
+    *   **Dependencies:** Task 2.2.2.
 
-#### **User Story 2.3: Implement Keycloak Login Flow in the UI Application**
-*   **Task 2.3.1: Install and Configure `keycloak-js`.**
-    *   **Objective:** To add and configure the official Keycloak client library for handling the browser-based login flow.
-    *   **Detailed Instructions:** Add the `keycloak-js` library to the React application. Create a configuration file (`keycloak.ts`) with the realm, client ID, and server URL.
-*   **Task 2.3.2: Implement the Keycloak Initialization and Login Logic.**
-    *   **Objective:** To manage the user login process via redirects.
-    *   **Detailed Instructions:** In the application's entry point, initialize the Keycloak instance. Provide a "Login" button that calls the `keycloak.login()` method to redirect the user.
-*   **Task 2.3.3: Handle Login Callback and Token Management.**
-    *   **Objective:** To acquire and manage the JWT after a successful login.
-    *   **Detailed Instructions:** The `keycloak-js` library handles the redirect callback. Once complete, the JWT will be available via the `keycloak.token` property. Implement logic to handle token refreshes using `keycloak.updateToken()`.
-*   **Task 2.3.4: Pass the Acquired Token to the Core SDK.**
-    *   **Objective:** To complete the handshake between the UI application and the Core SDK.
-    *   **Detailed Instructions:** After a successful login and once `keycloak.token` is available, call the `sdk.initialize({ token: keycloak.token })` method. This securely "unlocks" the SDK's functionality for the authenticated user.
+#### **User Story 2.3 - 2.7: Build the Editor, Permissions, and Speech UI**
+*(These stories follow the same pattern: create a UI component, connect it to the SDK state via the `useSdkState` hook, and call the appropriate high-level SDK method (`sdk.saveActiveFlow()`, `sdk.grantPermission()`, `sdk.startDictation()`, etc.) from UI event handlers like `onClick` or `onChange`. The UI contains no business logic.)*
+
+#### **User Story 2.8: Create Comprehensive SDK Documentation**
+*   **Task 2.8.1: Annotate All Public Methods with TSDoc.**
+    *   **Objective:** To embed documentation directly into the code.
+    *   **Detailed Instructions:** In `packages/core/src/index.ts`, add TSDoc comment blocks (`/** ... */`) above the SDK class and every public method, detailing its purpose, params, and return values.
+    *   **Acceptance Criteria:** The entire public API surface is documented in the source code.
+    *   **Dependencies:** Epic 1 Completed.
+*   **Task 2.8.2: Generate a Static API Reference Website.**
+    *   **Objective:** To create a browsable HTML version of the API documentation.
+    *   **Detailed Instructions:** Add `typedoc` to the SDK's `devDependencies`. Create an `npm run docs` script that runs TypeDoc to parse the TSDoc comments and generate a static HTML website.
+    *   **Acceptance Criteria:** A "docs" script generates a complete API reference website.
+    *   **Dependencies:** Task 2.8.1.
+*   **Task 2.8.3: Write Conceptual "How-To" Guides.**
+    *   **Objective:** To explain common usage patterns.
+    *   **Detailed Instructions:** Create a `docs` folder. Write Markdown files explaining how to install and initialize the SDK, how to use the `subscribe` method, and how to use the recorder.
+    *   **Acceptance Criteria:** At least three conceptual guides are written.
+    *   **Dependencies:** Task 2.8.1.
+
+#### **User Story 2.9: Develop a VanillaJS Example and Project README**
+*   **Task 2.9.1: Create a High-Quality README Template.**
+    *   **Objective:** To make the SDK project welcoming and easy to understand.
+    *   **Detailed Instructions:** Create a `README.md` file in `packages/core` that includes a project summary, installation instructions, a minimal Quick Start code example, key features, and a link to the full documentation.
+    *   **Acceptance Criteria:** A `README.md` file following this structure is committed.
+    *   **Dependencies:** Epic 1 Completed.
+*   **Task 2.9.2: Build the VanillaJS Example.**
+    *   **Objective:** To prove the SDK is truly framework-agnostic.
+    *   **Detailed Instructions:** Create an `examples/vanilla-js/index.html` file. Include the bundled UMD script. Add basic HTML buttons and a `<pre>` tag. Use a second `<script>` tag with plain JavaScript to instantiate the SDK and add event listeners to the buttons that call SDK methods and display the state in the `<pre>` tag.
+    *   **Acceptance Criteria:** Opening `index.html` in a browser allows a user to interact with the core SDK features without any frameworks.
+    *   **Dependencies:** Epic 1 Completed.
+
+---
+
+### **Project Execution Strategy & Best Practices**
+*   **Development Workflow:** Use a **monorepo** structure with `npm` or `yarn workspaces` to manage the UI app and the Core SDK in the same repository. This simplifies local development and dependency management.
+*   **Implementation Order:**
+    1.  **Phase 1 (SDK Foundation):** Build the SDK scaffolding, internalize the Redux store, and abstract the API services.
+    2.  **Phase 2 (SDK Engines):** Integrate the Speech, Record/Replay engines, and implement the secure `initialize` method.
+    3.  **Phase 3 (UI Shell):** Refactor the React app shell, gut the old logic, and get the SDK initialization working after a Keycloak login.
+    4.  **Phase 4 (UI Features):** Implement each feature one by one, connecting the UI components to the SDK.
+    5.  **Phase 5 (Documentation):** Complete the documentation and the VanillaJS example.
+*   **Testing Strategy:**
+    1.  **SDK Unit/Integration Tests (Jest):** Test all reducers, services (with mocked APIs), and Thunks. This is the highest priority.
+    2.  **UI Component Tests (React Testing Library):** Test that components call the correct SDK methods when interacted with. Use a mock SDK.
+    3.  **End-to-End Tests (Cypress/Playwright):** Test full user journeys like Login -> Edit Flow -> Save -> Logout.
