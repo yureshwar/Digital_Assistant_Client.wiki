@@ -27,11 +27,11 @@ graph TD
     end
 
     subgraph "Framework-Agnostic Library"
-        CoreSDK["**Digital Assistant Core SDK**<br/><br/>**Public API (Facade)**<br/>(initialize, subscribe, getFlows, saveFlow, etc.)<br/><br/>**Internal Modules:**<br/>- API Service Layer (HTTP)<br/>- DOM Engine (Record/Replay)<br/>- Speech Engine (STT/Profanity)<br/><br/>**Internal Redux Store**<br/>(Single Source of Truth)"]
+        CoreSDK["**Digital Assistant Core SDK**<br/><br/>**Public API (Facade)**<br/>(initialize, subscribe, getFlows, saveFlow, etc.)<br/><br/>**Internal Modules:**<br/>- API Service Layer (HTTP)<br/>- DOM Engine (Record/Replay)<br/>- Speech Engine (STT/Profanity)<br/>- **Feature Flag Management**<br/><br/>**Internal Redux Store**<br/>(Single Source of Truth)"]
     end
     
     subgraph "Backend Services"
-        APIServer["Digital Assistant API<br/>(Flows, Permissions, etc.)"]
+        APIServer["Digital Assistant API<br/>(Flows, Permissions, Flags, etc.)"]
         KeycloakServer["Keycloak Auth Server"]
     end
 
@@ -75,24 +75,34 @@ graph TD
     *   **Detailed Instructions:** Copy `src/services/FlowService.ts` and `src/services/PermissionService.ts` to `packages/core/src/services/`.
     *   **Acceptance Criteria:** The service files exist within the SDK's source directory.
     *   **Dependencies:** US 1.1.
-*   **Task 1.2.2: Create a Central API Client.**
+*   **Task 1.2.2: Create a Feature Flag Fetching Service.**
+    *   **Objective:** To centralize the fetching of application flags within the SDK.
+    *   **Detailed Instructions:** Identify the current method for fetching flags (e.g., a dedicated `/api/flags` endpoint). Create a new `FlagService.ts` in `packages/core/src/services` responsible for making this API call. If flags are returned as part of the user profile data, add this logic to the service that fetches user profiles.
+    *   **Acceptance Criteria:** A service exists within the SDK that can fetch the raw feature flag data from the backend.
+    *   **Dependencies:** US 1.1.
+*   **Task 1.2.3: Create a Central API Client.**
     *   **Objective:** Create a single, reusable Axios instance for all internal SDK services to use.
     *   **Detailed Instructions:** Create `packages/core/src/services/apiClient.ts`. Instantiate Axios. Create an interceptor that reads the JWT from the Redux store (`store.getState().user.token`) and attaches it as an `Authorization: Bearer <token>` header to every request. Refactor the migrated services to use this single client instance.
     *   **Acceptance Criteria:** All services within the SDK use the central client, which automatically handles auth headers.
-    *   **Dependencies:** Task 1.2.1. Will be fully functional after US 1.3 is complete.
+    *   **Dependencies:** Task 1.2.1, 1.2.2. Will be fully functional after US 1.3 is complete.
 
 #### **User Story 1.3: Internalize and Centralize All Application State (Redux)**
-*   **Task 1.3.1: Migrate Redux Dependencies and Slices.**
-    *   **Objective:** Move the entire state definition from the React app into the SDK.
-    *   **Detailed Instructions:** In `packages/core`, run `npm install @reduxjs/toolkit redux`. Copy the entire `src/store/slices` directory from the React app to `packages/core/src/store/slices`. Create `packages/core/src/store/index.ts` to configure the store with all the migrated reducers.
-    *   **Acceptance Criteria:** The SDK has its own self-contained Redux store that mirrors the original application's state structure.
+*   **Task 1.3.1: Migrate Redux Dependencies and Core Slices.**
+    *   **Objective:** Move the state definition for flows, users, and recordings into the SDK.
+    *   **Detailed Instructions:** In `packages/core`, `npm install @reduxjs/toolkit redux`. Copy `flowSlice.ts`, `userSlice.ts`, and `recordingSlice.ts` to `packages/core/src/store/slices`.
+    *   **Acceptance Criteria:** Core data slices are now part of the SDK.
     *   **Dependencies:** US 1.1.
-*   **Task 1.3.2: Refactor Redux Thunks.**
-    *   **Objective:** Make the Redux Thunks call the SDK's internal services instead of the UI's old services.
-    *   **Detailed Instructions:** Go through every Thunk in the migrated slices. Change the `import` statements to point to the services migrated in US 1.2. The logic inside the Thunks will now operate entirely within the SDK's boundaries.
-    *   **Acceptance Criteria:** No Thunk within the SDK has any dependency on files outside the `packages/core` directory.
+*   **Task 1.3.2: Create a `flagsSlice.ts` for Feature Flags.**
+    *   **Objective:** To create a dedicated slice in the Redux store to manage the state of feature flags.
+    *   **Detailed Instructions:** Create `packages/core/src/store/slices/flagsSlice.ts`. This slice will manage state like `{ flags: { newDashboard: boolean, ... }, status: 'idle' | 'loading' | 'succeeded', error: null }`. Create a `fetchFlags` Redux Thunk that uses the `FlagService` (from US 1.2) to fetch the data and update the state.
+    *   **Acceptance Criteria:** The SDK's Redux store now has a slice dedicated to holding and managing feature flags.
     *   **Dependencies:** US 1.2, Task 1.3.1.
-*   **Task 1.3.3: Implement the `subscribe` Method.**
+*   **Task 1.3.3: Refactor All Redux Thunks.**
+    *   **Objective:** Make all Thunks call the SDK's internal services.
+    *   **Detailed Instructions:** Go through every Thunk in all migrated slices. Change their `import` statements to point to the SDK's internal services.
+    *   **Acceptance Criteria:** No Thunk within the SDK has any dependency on files outside the `packages/core` directory.
+    *   **Dependencies:** US 1.2, Task 1.3.2.
+*   **Task 1.3.4: Implement the `subscribe` Method.**
     *   **Objective:** Expose a safe way for external UIs to listen to state changes.
     *   **Detailed Instructions:** In the main `DigitalAssistantSDK` class, add a public `subscribe(callback)` method. This method will simply call `this.store.subscribe(callback)` and return the resulting `unsubscribe` function.
     *   **Acceptance Criteria:** A consumer can call `sdk.subscribe()` and receive state updates from the SDK's internal store.
@@ -139,9 +149,9 @@ graph TD
     *   **Acceptance Criteria:** The service can reliably determine if a token is expired.
     *   **Dependencies:** US 1.1.
 *   **Task 1.6.2: Implement the Guarded `initialize` Method.**
-    *   **Objective:** Create the single entry point for activating the SDK.
-    *   **Detailed Instructions:** Create a public `async initialize({ token })` method on the `DigitalAssistantSDK` class. This method uses the `AuthService` to validate the token. If valid, it stores the token in the Redux state and sets an `isAuthenticated` flag to true. If invalid, it throws an error.
-    *   **Acceptance Criteria:** The SDK is inert until `initialize()` is called successfully.
+    *   **Objective:** To create the single entry point that activates the SDK and fetches initial data.
+    *   **Detailed Instructions:** Create a public `async initialize({ token })` method. This method will first use the `AuthService` to validate the token. If valid, it will store the token and user info in the Redux state. **Crucially, it will then immediately dispatch the `fetchFlags()` Thunk** to load the application configuration.
+    *   **Acceptance Criteria:** The `initialize()` method now also triggers the fetching of feature flags.
     *   **Dependencies:** Task 1.6.1, US 1.3.
 *   **Task 1.6.3: Protect All SDK Methods.**
     *   **Objective:** Prevent any SDK functionality from running without successful authentication.
@@ -254,30 +264,47 @@ graph TD
     *   **Acceptance Criteria:** After dictation stops, the transcript appears in the correct input field.
     *   **Dependencies:** Task 2.7.1.
 
-#### **User Story 2.8: Create Comprehensive SDK Documentation**
-*   **Task 2.8.1: Annotate All Public Methods with TSDoc.**
+#### **User Story 2.8: Implement UI Behavior Based on Feature Flags**
+*   **As a developer, I want the UI to alter its rendering and behavior based on the feature flags provided by the SDK.**
+*   **Dependencies:** US 2.1.
+*   **Tasks:**
+    1.  **Task 2.8.1: Access Flags from SDK State.**
+        *   **Objective:** To get the flag configuration from the SDK into the UI components.
+        *   **Detailed Instructions:** Use the central `useSdkState()` hook (created in US 2.2) to access the `flags` slice from the SDK's state: `const { flags, status } = useSdkState().flags;`.
+        *   **Acceptance Criteria:** Components have access to the live flag data and their loading status.
+    2.  **Task 2.8.2: Implement Conditional Rendering and Functionality.**
+        *   **Objective:** To replace all old flag logic with the new centralized source of truth.
+        *   **Detailed Instructions:** Systematically go through the React codebase and find all places where feature flags are used. Replace the old checks with conditions based on the new `flags` object from the SDK state. For example: `{flags.newDashboardEnabled && <NewDashboardComponent />}` or `<button disabled={!flags.canDeleteFlows}>`.
+        *   **Acceptance Criteria:** The UI correctly shows/hides features based on the flags provided by the SDK.
+    3.  **Task 2.8.3: Handle the Flag Loading State.**
+        *   **Objective:** To prevent a "flash of default content" while flags are being fetched after login.
+        *   **Detailed Instructions:** In the main `App.tsx` or layout component, check the `status` of the flags slice. If `status === 'loading'` or `status === 'idle'`, render a full-page loader or a skeleton screen. Only render the main application routes and components once `status === 'succeeded'`.
+        *   **Acceptance Criteria:** The application waits for flags to be loaded before rendering feature-dependent UI, providing a smooth user experience.
+
+#### **User Story 2.9: Create Comprehensive SDK Documentation**
+*   **Task 2.9.1: Annotate All Public Methods with TSDoc.**
     *   **Objective:** To embed documentation directly into the code.
     *   **Detailed Instructions:** In `packages/core/src/index.ts`, add TSDoc comment blocks (`/** ... */`) above the SDK class and every public method, detailing its purpose, params, and return values.
     *   **Acceptance Criteria:** The entire public API surface is documented in the source code.
     *   **Dependencies:** Epic 1 Completed.
-*   **Task 2.8.2: Generate a Static API Reference Website.**
+*   **Task 2.9.2: Generate a Static API Reference Website.**
     *   **Objective:** To create a browsable HTML version of the API documentation.
     *   **Detailed Instructions:** Add `typedoc` to the SDK's `devDependencies`. Create an `npm run docs` script that runs TypeDoc to parse the TSDoc comments and generate a static HTML website.
     *   **Acceptance Criteria:** A "docs" script generates a complete API reference website.
     *   **Dependencies:** Task 2.8.1.
-*   **Task 2.8.3: Write Conceptual "How-To" Guides.**
+*   **Task 2.9.3: Write Conceptual "How-To" Guides.**
     *   **Objective:** To explain common usage patterns.
     *   **Detailed Instructions:** Create a `docs` folder. Write Markdown files explaining how to install and initialize the SDK, how to use the `subscribe` method, and how to use the recorder.
     *   **Acceptance Criteria:** At least three conceptual guides are written.
     *   **Dependencies:** Task 2.8.1.
 
-#### **User Story 2.9: Develop a VanillaJS Example and Project README**
-*   **Task 2.9.1: Create a High-Quality README Template.**
+#### **User Story 2.10: Develop a VanillaJS Example and Project README**
+*   **Task 2.10.1: Create a High-Quality README Template.**
     *   **Objective:** To make the SDK project welcoming and easy to understand.
     *   **Detailed Instructions:** Create a `README.md` file in `packages/core` that includes a project summary, installation instructions, a minimal Quick Start code example, key features, and a link to the full documentation.
     *   **Acceptance Criteria:** A `README.md` file following this structure is committed.
     *   **Dependencies:** Epic 1 Completed.
-*   **Task 2.9.2: Build the VanillaJS Example.**
+*   **Task 2.10.2: Build the VanillaJS Example.**
     *   **Objective:** To prove the SDK is truly framework-agnostic.
     *   **Detailed Instructions:** Create an `examples/vanilla-js/index.html` file. Include the bundled UMD script. Add basic HTML buttons and a `<pre>` tag. Use a second `<script>` tag with plain JavaScript to instantiate the SDK and add event listeners to the buttons that call SDK methods and display the state in the `<pre>` tag.
     *   **Acceptance Criteria:** Opening `index.html` in a browser allows a user to interact with the core SDK features without any frameworks.
@@ -288,12 +315,13 @@ graph TD
 ### **Project Execution Strategy & Best Practices**
 *   **Development Workflow:** Use a **monorepo** structure with `npm` or `yarn workspaces` to manage the UI app and the Core SDK in the same repository. This simplifies local development and dependency management.
 *   **Implementation Order:**
-    1.  **Phase 1 (SDK Foundation):** Build the SDK scaffolding, internalize the Redux store, and abstract the API services.
-    2.  **Phase 2 (SDK Engines):** Integrate the Speech, Record/Replay engines, and implement the secure `initialize` method.
-    3.  **Phase 3 (UI Shell):** Refactor the React app shell, gut the old logic, and get the SDK initialization working after a Keycloak login.
-    4.  **Phase 4 (UI Features):** Implement each feature one by one, connecting the UI components to the SDK.
-    5.  **Phase 5 (Documentation):** Complete the documentation and the VanillaJS example.
+    *   **Phase 1 (SDK Foundation):** Build the SDK scaffolding, internalize the Redux store (including the new `flagsSlice`), and abstract the API services (including the `FlagService`).
+    *   **Phase 2 (SDK Engines):** Integrate the Speech and Record/Replay engines.
+    *   **Phase 3 (SDK Initialization):** Implement the secure `initialize` method, ensuring it now also triggers the fetching of flags.
+    *   **Phase 4 (UI Shell & Flags):** Refactor the React app shell. Implement the logic to wait for flags to be loaded before rendering the main UI.
+    *   **Phase 5 (UI Features):** Implement each feature one by one, using the flags from the SDK state to control rendering.
+    *   **Phase 6 (Documentation):** Complete the documentation and the VanillaJS example.
 *   **Testing Strategy:**
-    1.  **SDK Unit/Integration Tests (Jest):** Test all reducers, services (with mocked APIs), and Thunks. This is the highest priority.
-    2.  **UI Component Tests (React Testing Library):** Test that components call the correct SDK methods when interacted with. Use a mock SDK.
-    3.  **End-to-End Tests (Cypress/Playwright):** Test full user journeys like Login -> Edit Flow -> Save -> Logout.
+    *   **SDK Unit/Integration Tests (Jest):** Add tests for the `flagsSlice` reducer and the `fetchFlags` Thunk (using a mocked API).
+    *   **UI Component Tests (React Testing Library):** Test that components correctly render different UI based on mocked flag data passed from a mock SDK.
+    *   **End-to-End Tests (Cypress/Playwright):** Create test runs with different flag configurations to ensure entire features appear or disappear as expected.
